@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FIRST BEAK — a turkey escape FPS</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1a120b; font-family: Georgia, 'Times New Roman', serif; }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; display: none; color: #fff8ea; }
+  .hudBox { position: absolute; background: rgba(26,16,8,.55); border: 2px solid rgba(255,211,77,.65); border-radius: 10px; padding: 6px 12px; }
+  #hudLeft { top: 14px; left: 14px; font-size: 26px; line-height: 1.25; }
+  #feathers { letter-spacing: 2px; }
+  #scoreLabel { font-size: 13px; letter-spacing: 2px; color: #ffd34d; }
+  #score { font-size: 30px; font-weight: bold; font-variant-numeric: tabular-nums; }
+  #hudMid { top: 14px; left: 50%; transform: translateX(-50%); width: 430px; text-align: center; }
+  #stageLabel { font-size: 17px; font-weight: bold; letter-spacing: 1px; color: #ffd34d; }
+  #progressTrack { height: 12px; background: rgba(255,255,255,.18); border-radius: 6px; margin: 6px 0 4px; overflow: hidden; }
+  #progressFill { height: 100%; width: 0%; background: linear-gradient(90deg,#7fae4c,#ffd34d,#ff7a26); }
+  #distance { font-size: 14px; letter-spacing: 1px; }
+  #hudRight { top: 14px; right: 14px; text-align: right; font-size: 24px; font-variant-numeric: tabular-nums; }
+  #hudRight small { display: block; font-size: 12px; letter-spacing: 2px; color: #ffd34d; }
+  #farmerBox { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); width: 380px; text-align: center; }
+  #farmerTag { font-size: 15px; font-weight: bold; letter-spacing: 1px; margin-bottom: 4px; text-shadow: 0 2px 6px #000; }
+  #farmerTrack { height: 13px; background: rgba(0,0,0,.5); border: 2px solid rgba(255,255,255,.5); border-radius: 7px; overflow: hidden; }
+  #farmerFill { height: 100%; width: 0%; background: #7fae4c; transition: width .15s; }
+  #staminaBox { position: absolute; bottom: 16px; left: 14px; width: 170px; }
+  #staminaBox small { font-size: 12px; letter-spacing: 2px; color: #ffe9b0; text-shadow: 0 1px 4px #000; }
+  #staminaTrack { height: 10px; background: rgba(0,0,0,.5); border-radius: 5px; overflow: hidden; margin-top: 3px; }
+  #staminaFill { height: 100%; width: 100%; background: #8fd0ff; }
+  #objective { margin-top: 5px; font-size: 15.5px; font-weight: bold; letter-spacing: .5px; color: #fff3cf; }
+  #inventory { position: absolute; bottom: 16px; right: 14px; text-align: right; }
+  .invItem { display: inline-block; background: rgba(26,16,8,.6); border: 2px solid rgba(255,211,77,.7); border-radius: 9px; padding: 5px 11px; margin-left: 7px; font-size: 17px; font-weight: bold; color: #ffe9b0; }
+  .invEmpty { font-size: 12.5px; letter-spacing: 1.5px; color: rgba(255,243,207,.75); text-shadow: 0 1px 4px #000; }
+  #searchWrap { position: absolute; bottom: 118px; left: 50%; transform: translateX(-50%); width: 300px; text-align: center; display: none; }
+  #searchWrap small { font-size: 12.5px; letter-spacing: 2px; color: #ffe9b0; text-shadow: 0 1px 4px #000; }
+  #searchTrack { height: 11px; background: rgba(0,0,0,.55); border: 2px solid rgba(255,211,77,.6); border-radius: 6px; overflow: hidden; margin-top: 3px; }
+  #searchFill { height: 100%; width: 0%; background: #ffd34d; }
+  #banner { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 52px; font-weight: bold; letter-spacing: 2px; color: #ffd34d; text-shadow: 0 4px 0 #7a2c12, 0 8px 22px rgba(0,0,0,.7); opacity: 0; transition: opacity .25s; }
+  #toast { position: absolute; top: 38%; width: 100%; text-align: center; font-size: 27px; font-weight: bold; color: #fff3cf; text-shadow: 0 2px 8px #000; opacity: 0; transition: opacity .2s; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 42%, rgba(200,20,10,.55) 100%); opacity: 0; transition: opacity .12s; z-index: 5; }
+  #grade { position: fixed; inset: 0; pointer-events: none; z-index: 4;
+    background: radial-gradient(ellipse at center, transparent 52%, rgba(8,4,2,.52) 100%); }
+  #grain { position: fixed; inset: 0; pointer-events: none; z-index: 4; opacity: .05; mix-blend-mode: overlay; }
+  /* ---------- Screens ---------- */
+  .screen { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 5vh; pointer-events: none; }
+  .panel { pointer-events: auto; text-align: center; background: rgba(24,13,6,.78); border: 3px solid #ffd34d; border-radius: 18px; padding: 16px 34px 20px; color: #fff3d6; max-width: 660px; box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+  .panel h1 { margin: 0 0 4px; font-size: 47px; letter-spacing: 3px; color: #ffd34d; text-shadow: 0 4px 0 #7a2c12; }
+  .panel h2 { margin: 0 0 8px; font-size: 50px; }
+  .panel p { margin: 5px 0; font-size: 16.5px; line-height: 1.42; }
+  .panel .controls { font-size: 16px; color: #ffe9b0; }
+  .bigBtn { pointer-events: auto; cursor: pointer; margin-top: 14px; font-family: inherit; font-size: 26px; font-weight: bold; letter-spacing: 2px; color: #3a1c07; background: linear-gradient(#ffd34d,#f0a13c); border: 0; border-radius: 12px; padding: 13px 42px; box-shadow: 0 6px 0 #7a2c12; }
+  .bigBtn:hover { filter: brightness(1.08); }
+  .bigBtn:active { transform: translateY(3px); box-shadow: 0 3px 0 #7a2c12; }
+  #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.min.js" } }
+</script>
+</head>
+<body>
+<canvas id="game" aria-label="FIRST BEAK: first-person turkey escape. You are the turkey, trapped in the farmer's house. Search for the padlock key and chain cutters, hide from the farmer, and escape the front door."></canvas>
+
+<div id="hud">
+  <div class="hudBox" id="hudLeft">
+    <div id="feathers">🪶🪶🪶</div>
+    <div id="scoreLabel">SCORE</div>
+    <div id="score">00000</div>
+  </div>
+  <div class="hudBox" id="hudMid">
+    <div id="stageLabel">THE BEDROOM</div>
+    <div id="progressTrack"><div id="progressFill"></div></div>
+    <div id="distance">ESCAPE THE HOUSE</div>
+    <div id="objective">🎯 Find the padlock key</div>
+  </div>
+  <div class="hudBox" id="hudRight"><small>TIME</small><span id="timer">0:00</span></div>
+  <div id="farmerBox">
+    <div id="farmerTag">FARMER: ON PATROL</div>
+    <div id="farmerTrack"><div id="farmerFill"></div></div>
+  </div>
+  <div id="staminaBox"><small>WING STAMINA — SHIFT (LOUD!)</small><div id="staminaTrack"><div id="staminaFill"></div></div></div>
+  <div id="inventory"></div>
+  <div id="searchWrap"><small>SEARCHING…</small><div id="searchTrack"><div id="searchFill"></div></div></div>
+  <div id="banner"></div>
+  <div id="toast"></div>
+</div>
+<div id="grade"></div>
+<canvas id="grain" width="256" height="256"></canvas>
+<div id="vignette"></div>
+<script>
+  // Static film grain: painted once, tiled by the browser.
+  (() => {
+    const c = document.getElementById('grain');
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(256, 256);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = 118 + Math.random() * 90;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    c.style.background = 'repeat';
+  })();
+</script>
+
+<div class="screen" id="titleScreen">
+  <div class="panel">
+    <h1>🦃 FIRST BEAK</h1>
+    <p><b>You are the turkey — and you're locked in the farmer's house.</b>
+    Thanksgiving dinner is tonight and you're the main course. The front door
+    is chained and padlocked. Search the drawers for the <b>padlock key</b> and
+    the <b>chain cutters</b>, hide under the bed and in the wardrobe, and don't
+    let him catch you — three feathers is all you get.</p>
+    <p class="controls">🖱️ Mouse look · <b>WASD</b> move · <b>SHIFT</b> sprint (loud!) ·
+    <b>C</b> crouch &amp; hide · <b>E</b> search / use · <b>Q</b> look back · <b>F</b> gobble (he'll hear you!)</p>
+    <button class="bigBtn" id="startBtn">ESCAPE THE HOUSE!</button>
+    <button class="bigBtn" id="restartBtn" style="display:none">RUN!</button>
+  </div>
+</div>
+
+<div class="screen" id="endScreen">
+  <div class="panel">
+    <h2 id="endTitle">🦃 ESCAPED!</h2>
+    <p id="endStory"></p>
+    <p id="endStats"></p>
+    <button class="bigBtn" id="againBtn">↻ RUN AGAIN</button>
+  </div>
+</div>
+
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
