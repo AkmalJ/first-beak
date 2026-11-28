@@ -138,8 +138,12 @@ export async function buildWorld(scene, seed = 7) {
   // PenRail.002/.005 are the pen's WEST rails: hidden so the pen opens
   // into the barn — as modelled, its only opening faced the house wall
   // 0.4 m away and sealed the pen (and the loft stairs inside it) off
-  // from both characters.
-  const HIDE_MESH = new Set(['FrontDoor', 'DoorKnob', 'PenRail.002', 'PenRail.005']);
+  // from both characters. Post.005 is the barn's centre post — it
+  // stands dead in the middle of the sliding-door opening, so it goes
+  // too (the door rail above the opening still reads fine).
+  // NOTE: three's GLTFLoader strips dots from node names, so in the
+  // loaded scene these are 'PenRail002', 'PenRail005', 'Post005'.
+  const HIDE_MESH = new Set(['FrontDoor', 'DoorKnob', 'PenRail002', 'PenRail005', 'Post005']);
   // Stringer: the loft staircase's sloped carriage — its bounding box
   // spans the whole ramp full-height and would wall the stairs off.
   const SKIP_RE = /Roof|FireWin|HangRail|Platter|RoastBody|Jar|ToolBit|Trophy|FeatherPile|WindowFrame|WinFrame|Stringer/;
@@ -170,6 +174,20 @@ export async function buildWorld(scene, seed = 7) {
   // The oven's fire window flickers.
   farm.traverse((o) => { if (o.name === 'FireWinH') flickers.push(o); });
 
+  // Both sliding doors were modelled parked OPEN. The garage door
+  // is shut for good (its opening gets a collider below); the barn
+  // door is shut and padlocked — the padlock key opens it, making
+  // it the second way out (game.js runs the interaction).
+  const barnDoorMeshes = [];
+  farm.traverse((o) => {
+    if (/^(Door|DoorBrace)\d*$/.test(o.name)) {
+      o.position.x -= 5.2;
+      o.userData.closedX = o.position.x;
+      barnDoorMeshes.push(o);
+    }
+    if (/^GarageDoor(Brace)?\d*$/.test(o.name)) o.position.x -= 2.9;
+  });
+
   // Manual colliders where the auto-pass is wrong: fence lines of the
   // pen and stalls (thin rails), the two workbenches, the tractor, the
   // head ends of the beds (the rest of each bed is crawl-under space).
@@ -199,6 +217,25 @@ export async function buildWorld(scene, seed = 7) {
   solidBox(3.05, -6.15, 5.15, -5.45, F2, F2 + 0.9);       // master bed, head end
   solidBox(2.90, 5.15, 4.90, 5.85, F2, F2 + 0.9);         // bedroom 2 bed, head end
   solidBox(8.70, -6.05, 10.70, -5.35, F2, F2 + 0.9);      // bedroom 3 bed, head end
+  // Landing + loft railings: the modelled rails are thin posts and
+  // a top bar — both slip through the auto-pass above (the posts
+  // are < 0.09 m wide, the bar < 0.4 m tall) — so the guard lines
+  // get solid colliders of their own, with a gap where the house
+  // stairs arrive on the landing.
+  solidBox(14.34, -5.85, 14.46, -1.40, F2, F2 + 1.0);     // landing rail, stair-side run
+  solidBox(14.40, -1.46, 18.50, -1.34, F2, F2 + 1.0);     // landing rail, hall-side run
+  solidBox(-18.4, -1.30, -1.6, -1.10, LOFT, LOFT + 1.0);  // loft rail
+  // Bed lintels: a high collider over each bed stops the farmer
+  // (1.8 m tall) at the bedside, while the turkey (0.62 m) still
+  // crawls under the mattress to hide.
+  solidBox(3.05, -6.15, 5.15, -4.65, F2 + 0.68, F2 + 1.10);  // master bed
+  solidBox(2.90, 4.55, 4.90, 5.85, F2 + 0.68, F2 + 1.10);    // bedroom 2 bed
+  solidBox(8.70, -6.05, 10.70, -4.75, F2 + 0.68, F2 + 1.10); // bedroom 3 bed
+  // Desks: their tops alone are < 0.4 m and slip the auto-pass.
+  solidBox(14.75, 5.45, 16.25, 6.15, 0, 0.78);              // study desk
+  solidBox(7.05, -6.80, 8.35, -6.20, F2, F2 + 0.78);        // gallery desk
+  // The garage door, shut over its opening: no way out that way.
+  solidBox(19.94, -6.62, 24.06, -6.38, 0, 2.6, true);
 
   // ---------- ground, floors, yard ----------
   // (The yard and field take the painted canvas textures — a flat
@@ -292,6 +329,16 @@ export async function buildWorld(scene, seed = 7) {
   };
   const doorCollider = solidBox(8.75, -7.3, 10.65, -6.7, 0, 3.1);
 
+  // The barn's sliding door, shut and padlocked (see the traverse
+  // above): the padlock key opens it — the second way out, for a
+  // turkey that never found the chain cutters. Its collider comes
+  // off when it opens, like the front door's.
+  const barnDoor = {
+    meshes: barnDoorMeshes, x: -8.5, z: -6.4,
+    unlocked: false, open: false, openAmount: 0,
+  };
+  const barnDoorCollider = solidBox(-10.36, -7.28, -6.64, -6.94, 0, 4.0);
+
   // The cage the turkey wakes up IN, in the master bedroom: barred
   // walls, one doorway left open on the room side. The gap (1.04 m)
   // passes the turkey (0.9 m across) but not the farmer (1.1 m) —
@@ -353,7 +400,7 @@ export async function buildWorld(scene, seed = 7) {
 
   // ---------- the kitchen oven hazard ----------
   hazards.push({ kind: 'oven', x: 2.35, z: 6.55, r: 1.8, group: null });
-  const ovenGlow = new THREE.PointLight(0xff8c3a, 8, 11, 1.6);
+  const ovenGlow = new THREE.PointLight(0xff8c3a, 10, 11, 1.6);
   ovenGlow.position.set(2.5, 1.1, 5.7);
   ovenGlow.userData.base = 8;
   world.add(ovenGlow);
@@ -372,18 +419,21 @@ export async function buildWorld(scene, seed = 7) {
     l.position.set(x, y, z);
     world.add(l);
   };
-  roomLight(4.2, 2.6, 3.5, 14);                    // kitchen
-  roomLight(4.0, 2.6, -3.9, 8, 18, 0xbfd4e6);      // pantry, cold
-  roomLight(7.0, 2.9, -1.0, 12);                   // dining (corner, so the table isn't under it)
-  roomLight(9.5, 2.7, 3.5, 13);                    // living
-  roomLight(15.5, 2.6, 0, 12, 19);                 // study + hall
-  roomLight(4.5, 5.9, -4, 11);                     // master bedroom
-  roomLight(9.7, 5.9, 0, 12, 20);                  // upstairs gallery + bedroom 2
-  roomLight(16, 5.9, 3.5, 8);                      // storage
-  roomLight(-8.5, 4.6, 0, 30, 32);                 // barn
-  roomLight(-8.5, 5.9, 4.5, 12, 20);               // barn loft
-  roomLight(22.3, 2.7, -2.8, 11, 18);              // garage
-  roomLight(9.7, 2.8, -8.4, 8, 13);                // porch
+  // Dusk mood: dim, short-range lights — pools of warmth with the
+  // corners left dark. The oven's glow (above) stays the brightest
+  // thing in the house.
+  roomLight(4.2, 2.6, 3.5, 8, 13);                 // kitchen
+  roomLight(4.0, 2.6, -3.9, 5, 13, 0xbfd4e6);      // pantry, cold
+  roomLight(7.0, 2.9, -1.0, 7);                    // dining (corner, so the table isn't under it)
+  roomLight(9.5, 2.7, 3.5, 7.5);                   // living
+  roomLight(15.5, 2.6, 0, 7, 15);                  // study + hall
+  roomLight(4.5, 5.9, -4, 6.5);                    // master bedroom
+  roomLight(9.7, 5.9, 0, 7, 16);                   // upstairs gallery + bedroom 2
+  roomLight(16, 5.9, 3.5, 5);                      // storage
+  roomLight(-8.5, 4.6, 0, 16, 24);                 // barn
+  roomLight(-8.5, 5.9, 4.5, 7, 15);                // barn loft
+  roomLight(22.3, 2.7, -2.8, 6.5, 14);             // garage
+  roomLight(9.7, 2.8, -8.4, 5, 10);                // porch
 
   // ---------- hiding spots (floorY = the floor they belong to) ----------
   const hide = (x, z, r, name, floorY = 0) => hideZones.push({ x, z, r, name, floorY });
@@ -539,10 +589,14 @@ export async function buildWorld(scene, seed = 7) {
   };
   const turkeyModel = prepCharacter(turkeyGltf);
   const farmerModel = prepCharacter(farmerGltf);
+  // The Blender turkey stands 1.40 m — chest-high on the 1.84 m
+  // farmer, which reads as a monster bird. A big tom is ~1.0 m
+  // (hip-high): scale the bird, not the man.
+  turkeyModel.scale.setScalar(0.73);
 
   return {
     group: world, colliders, losWalls, hazards, hideZones, containers,
-    flickers, flickerLights, smokes, door, doorCollider, nodes, adjacency,
+    flickers, flickerLights, smokes, door, doorCollider, barnDoor, barnDoorCollider, nodes, adjacency,
     patrolLoop, groundHeight, turkeyModel, farmerModel, barnCagePos,
   };
 }
@@ -550,5 +604,11 @@ export async function buildWorld(scene, seed = 7) {
 // Remove the front-door collider once the door is open (game calls this).
 export function unblockDoor(world) {
   const i = world.colliders.indexOf(world.doorCollider);
+  if (i >= 0) world.colliders.splice(i, 1);
+}
+
+// Same for the barn door, once it has been slid open.
+export function unblockBarnDoor(world) {
+  const i = world.colliders.indexOf(world.barnDoorCollider);
   if (i >= 0) world.colliders.splice(i, 1);
 }

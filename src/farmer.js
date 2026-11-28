@@ -96,6 +96,29 @@ export class Farmer {
     return FARMER.speeds.chase + this.catches * FARMER.chaseRampPerCatch;
   }
 
+  // Is the straight segment (ax,az) -> (bx,bz) walkable for a farmer
+  // standing at height ay? The floor must stay level-ish along it, and
+  // no solid box may poke into his span: a counter, a bed, the tractor
+  // all have level floor beyond them, so a floor-only check waves him
+  // straight into the furniture.
+  corridorClear(world, ax, az, ay, bx, bz) {
+    const dx = bx - ax, dz = bz - az;
+    const d = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(d / 0.5));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const sx = ax + dx * t, sz = az + dz * t;
+      const h = world.groundHeight(sx, sz, ay);
+      if (Math.abs(h - ay) > 0.65) return false;
+      for (const c of world.colliders) {
+        if (sx > c.minX - FARMER.radius && sx < c.maxX + FARMER.radius
+          && sz > c.minZ - FARMER.radius && sz < c.maxZ + FARMER.radius
+          && (c.maxY ?? 3) > h + 0.03 && (c.minY ?? 0) < h + 1.77) return false;
+      }
+    }
+    return true;
+  }
+
   // BFS over the room graph: a waypoint chain from near the farmer to near
   // the target, used whenever a wall blocks the straight line.
   computePath(world, target) {
@@ -110,8 +133,32 @@ export class Farmer {
       });
       return best;
     };
+    // The graph only vouches for its own edges — the final leg from
+    // the last node to the target is unauthored and can cross a bed
+    // or a counter, leaving him grinding on the furniture while the
+    // turkey waits on the other side. If that leg is blocked, splice
+    // in a flank node: the closest node he can reach AND that can
+    // reach the target, both by clear corridors.
+    const finish = (chain) => {
+      const ty = target.y ?? this.pos.y;
+      const lastPt = chain.length >= 2 ? chain[chain.length - 2] : this.pos;
+      const ly = lastPt.y ?? this.pos.y;
+      if (this.corridorClear(world, lastPt.x, lastPt.z, ly, target.x, target.z)) return chain;
+      const cands = nodes
+        .map((n) => ({ n, cost: Math.hypot(n.x - lastPt.x, n.z - lastPt.z) + Math.hypot(n.x - target.x, n.z - target.z) }))
+        .filter((c) => Math.abs(c.n.y - ty) < 2 && Math.hypot(c.n.x - lastPt.x, c.n.z - lastPt.z) > 0.4)
+        .sort((a, b) => a.cost - b.cost);
+      for (const c of cands) {
+        if (this.corridorClear(world, lastPt.x, lastPt.z, ly, c.n.x, c.n.z)
+          && this.corridorClear(world, c.n.x, c.n.z, c.n.y, target.x, target.z)) {
+          chain.splice(chain.length - 1, 0, c.n.clone());
+          break;
+        }
+      }
+      return chain;
+    };
     const start = nearest(this.pos, this.pos.y), goal = nearest(target, target.y ?? this.pos.y);
-    if (start === goal) return [target.clone()];
+    if (start === goal) return finish([target.clone()]);
     const prev = new Array(nodes.length).fill(-1);
     const queue = [start];
     prev[start] = start;
@@ -122,12 +169,12 @@ export class Farmer {
         if (prev[nb] === -1) { prev[nb] = cur; queue.push(nb); }
       }
     }
-    if (prev[goal] === -1) return [target.clone()];
+    if (prev[goal] === -1) return finish([target.clone()]);
     const chain = [];
     let cur = goal;
     while (cur !== start) { chain.unshift(nodes[cur].clone()); cur = prev[cur]; }
     chain.push(target.clone());
-    return chain;
+    return finish(chain);
   }
 
   // Move toward a point, pathfinding around walls when needed.
@@ -145,14 +192,7 @@ export class Farmer {
     // ramp sideways and drops him to the barn floor underneath her.
     const direct = (() => {
       if (Math.abs((target.y ?? 0) - this.pos.y) >= 1.2) return false;
-      const dx = target.x - this.pos.x, dz = target.z - this.pos.z;
-      const d = Math.hypot(dx, dz);
-      const steps = Math.max(1, Math.ceil(d / 0.5));
-      for (let i = 1; i < steps; i++) {
-        const t = i / steps;
-        const h = world.groundHeight(this.pos.x + dx * t, this.pos.z + dz * t, this.pos.y);
-        if (Math.abs(h - this.pos.y) > 0.65) return false;
-      }
+      if (!this.corridorClear(world, this.pos.x, this.pos.z, this.pos.y, target.x, target.z)) return false;
       return hasLineOfSight(
         this.pos.x, this.pos.y + 1.0, this.pos.z,
         target.x, (target.y ?? 0) + 1.0, target.z,
@@ -162,15 +202,23 @@ export class Farmer {
     // corner): sidestep perpendicular to the goal for a beat, then
     // resume. Alternates sides so repeated wedges walk him around.
     this.stuckTimer -= dt;
+    this.clock = (this.clock || 0) + dt;
     if (this.unstickT <= 0 && this.stuckTimer <= 0 && speed > 0) {
       const gx = target.x - this.pos.x, gz = target.z - this.pos.z;
       const gl = Math.hypot(gx, gz);
       if (gl > 0.5) {
         this.unstickSide *= -1;
+        // Escalate: a 1.3 m sidestep does not clear a bed or a long
+        // counter — if he wedges again right after a sidestep, step
+        // wider, and wider again, until he is around the obstacle.
+        this.unstickChain = (this.clock - (this.lastUnstickClock ?? -99) < 4)
+          ? (this.unstickChain || 0) + 1 : 1;
+        this.lastUnstickClock = this.clock;
+        const step = Math.min(2.8, 1.3 * (1 + 0.45 * (this.unstickChain - 1)));
         this.unstickPoint = new THREE.Vector3(
-          this.pos.x + (-gz / gl) * 1.3 * this.unstickSide,
+          this.pos.x + (-gz / gl) * step * this.unstickSide,
           this.pos.y,
-          this.pos.z + (gx / gl) * 1.3 * this.unstickSide);
+          this.pos.z + (gx / gl) * step * this.unstickSide);
         this.unstickT = 0.8;
         this.path = [];
         this.pathGoal = null;

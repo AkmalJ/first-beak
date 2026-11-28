@@ -13,11 +13,11 @@ export const HOUSE = {
 export const TURKEY = {
   eyeHeight: 0.55,      // camera height — the world towers over a turkey
   crouchEyeHeight: 0.33,
-  walkSpeed: 6.0,
-  strafeSpeed: 4.6,
-  backSpeed: 3.2,
-  crouchSpeed: 2.7,
-  sprintSpeed: 9.5,
+  walkSpeed: 3.6,
+  strafeSpeed: 2.9,
+  backSpeed: 2.0,
+  crouchSpeed: 1.6,
+  sprintSpeed: 5.5,
   sprintStaminaSeconds: 3.0,
   staminaRegenSeconds: 2.5,
   jumpVelocity: 4.4,

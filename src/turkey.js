@@ -30,6 +30,7 @@ export class Turkey {
 
     this.viewmodel = buildViewmodel();
     camera.add(this.viewmodel);
+    this.viewmodel.visible = false; // third-person camera now: the bird has a real body (game.js)
     this.camera = camera;
 
     // Feather burst pool: soft sprites that puff out on a hit.
@@ -103,7 +104,7 @@ export class Turkey {
 
     const speedF = this.crouchingNow ? forward * TURKEY.crouchSpeed
       : forward > 0 ? (this.sprintingNow ? TURKEY.sprintSpeed : TURKEY.walkSpeed)
-        : forward < 0 ? TURKEY.backSpeed : 0;
+        : forward < 0 ? forward * TURKEY.backSpeed : 0;
     const speedS = strafe * (this.crouchingNow ? TURKEY.crouchSpeed : TURKEY.strafeSpeed) * (this.sprintingNow ? 1.25 : 1);
     const fx = -Math.sin(input.yaw), fz = -Math.cos(input.yaw);
     const rx = Math.cos(input.yaw), rz = -Math.sin(input.yaw);
@@ -164,14 +165,50 @@ export class Turkey {
       if (this.stepTimer <= 0) { sound.turkeyStep(); this.stepTimer = this.sprintingNow ? 0.24 : 0.34; }
     }
 
-    // Camera: eye height eases between standing and crouched.
+    // Camera height reference eases between standing and crouched.
     const eyeTarget = this.crouchingNow ? TURKEY.crouchEyeHeight : TURKEY.eyeHeight;
     this.eyeNow += (eyeTarget - this.eyeNow) * Math.min(1, dt * 10);
     const bob = this.movingNow && this.grounded ? Math.sin(this.bobPhase) * 0.035 : 0;
-    this.camera.position.set(this.pos.x, this.pos.y + this.eyeNow + bob, this.pos.z);
-    this.camera.rotation.set(0, 0, 0);
-    this.camera.rotateY(input.cameraYaw());
-    this.camera.rotateX(input.pitch + (this.sprintingNow ? -0.04 : 0));
+    this.bobNow = bob;
+
+    // Third-person camera: a boom behind the turkey, swung by the
+    // same yaw/pitch as the old eye camera (Q still glances back —
+    // the boom swings around to the front). The boom shortens when
+    // a wall is in the way, sampled against the collision boxes so
+    // it never pokes through into the next room.
+    const camYaw = input.cameraYaw();
+    const cp = Math.cos(input.pitch), sp = Math.sin(input.pitch);
+    const fwd = { x: -Math.sin(camYaw) * cp, y: sp, z: -Math.cos(camYaw) * cp };
+    const anchor = { x: this.pos.x, y: this.pos.y + 1.25 + bob, z: this.pos.z };
+    const BOOM = this.sprintingNow ? 3.4 : 3.1;
+    let frac = 0.12;
+    for (let s = 1; s >= 0.12; s -= 0.11) {
+      let clear = true;
+      for (let k = 1; k <= 4 && clear; k++) {
+        const t = s * (k / 4);
+        const px = anchor.x - fwd.x * BOOM * t;
+        const py = anchor.y - fwd.y * BOOM * t + 0.5 * t;
+        const pz = anchor.z - fwd.z * BOOM * t;
+        for (const c of world.colliders) {
+          if (px > c.minX - 0.26 && px < c.maxX + 0.26 && pz > c.minZ - 0.26 && pz < c.maxZ + 0.26
+            && py > (c.minY ?? 0) - 0.1 && py < (c.maxY ?? 3) + 0.26) { clear = false; break; }
+        }
+      }
+      if (clear) { frac = s; break; }
+    }
+    const cxp = anchor.x - fwd.x * BOOM * frac;
+    const czp = anchor.z - fwd.z * BOOM * frac;
+    let cyp = anchor.y - fwd.y * BOOM * frac + 0.5 * frac;
+    const gY = world.groundHeight(cxp, czp, this.pos.y + 3) + 0.3;
+    if (cyp < gY) cyp = gY;
+    this.camera.position.set(cxp, cyp, czp);
+    this.camera.lookAt(anchor.x + fwd.x * 2.5, anchor.y + fwd.y * 2.5 - 0.15, anchor.z + fwd.z * 2.5);
+    // A touch of speed feel: the view widens a little at full sprint.
+    const targetFov = this.sprintingNow ? 79 : 74;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+      this.camera.updateProjectionMatrix();
+    }
     const wings = this.viewmodel.userData.wings;
     const flapAmt = this.sprintingNow ? Math.sin(performance.now() * 0.03) * 0.55
       : !this.grounded ? 0.5 : Math.sin(this.bobPhase * 0.5) * 0.06;

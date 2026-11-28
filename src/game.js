@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { TURKEY, FARMER, MISSION, HOUSE } from './config.js';
-import { buildWorld, unblockDoor } from './world.js';
+import { buildWorld, unblockDoor, unblockBarnDoor } from './world.js';
 import { buildRoastingPan, buildKey, buildCutters, buildCorn } from './models.js';
 import { textureManager } from './textures.js';
 import { Turkey } from './turkey.js';
@@ -45,27 +45,27 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 0.88;
     this.scene = new THREE.Scene();
     // Evening sky, seen through windows and the open door.
     const skyCanvas = document.createElement('canvas');
     skyCanvas.width = 4; skyCanvas.height = 256;
     const sctx = skyCanvas.getContext('2d');
     const grad = sctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#2e4a6b');
-    grad.addColorStop(0.55, '#7d94b5');
-    grad.addColorStop(0.8, '#e8a56b');
-    grad.addColorStop(1, '#f2b879');
+    grad.addColorStop(0, '#16233a');
+    grad.addColorStop(0.55, '#46586f');
+    grad.addColorStop(0.8, '#b06a38');
+    grad.addColorStop(1, '#d98d4e');
     sctx.fillStyle = grad;
     sctx.fillRect(0, 0, 4, 256);
     const skyTex = new THREE.CanvasTexture(skyCanvas);
     skyTex.colorSpace = THREE.SRGBColorSpace;
     this.scene.background = skyTex;
-    this.scene.fog = new THREE.Fog(0x1c1410, 20, 78);
+    this.scene.fog = new THREE.Fog(0x140e0a, 15, 60);
     this.camera = new THREE.PerspectiveCamera(74, 16 / 9, 0.05, 200);
     this.scene.add(this.camera);
 
-    this.hemi = new THREE.HemisphereLight(0xffe2c0, 0x4a3826, 0.22);
+    this.hemi = new THREE.HemisphereLight(0xbfae94, 0x3a2a1c, 0.13);
     this.scene.add(this.hemi);
     // Image-based lighting from a tiny procedural room: warm walls, one
     // bright window — PBR surfaces pick up believable ambient reflections.
@@ -79,17 +79,17 @@ export class Game {
         m.rotation.set(rx, ry, 0);
         envScene.add(m);
       };
-      mkPanel(0xffd9a8, 5.5, 6, 3.4, -6, 2.2, 0, Math.PI / 2);   // warm window left
-      mkPanel(0xffe9c9, 2.2, 10, 4, 6, 2.4, 0, -Math.PI / 2);    // soft bounce right
+      mkPanel(0xffd9a8, 3.2, 6, 3.4, -6, 2.2, 0, Math.PI / 2);   // warm window left
+      mkPanel(0xffe9c9, 1.5, 10, 4, 6, 2.4, 0, -Math.PI / 2);    // soft bounce right
       mkPanel(0x8a6a4a, 1.4, 12, 6, 0, 3.4, -6);                 // back wall glow
       mkPanel(0xffc98a, 2.6, 8, 8, 0, 6, 0, 0, Math.PI / 2);     // ceiling warmth
       mkPanel(0x4a3421, 1.0, 10, 10, 0, -0.5, 0, 0, -Math.PI / 2); // floor bounce
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-      this.scene.environmentIntensity = 0.5;
+      this.scene.environmentIntensity = 0.22;
       pmrem.dispose();
     }
-    this.sun = new THREE.DirectionalLight(0xffd9ae, 0.85);
+    this.sun = new THREE.DirectionalLight(0xffb37c, 0.5);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.left = -34; this.sun.shadow.camera.right = 34;
@@ -155,7 +155,7 @@ export class Game {
       this.scene.add(g);
       return g;
     };
-    this.titleTurkey = wrapTurkey(1.3);
+    this.titleTurkey = wrapTurkey(1.12);
     this.panGroup = new THREE.Group();
     this.panGroup.add(buildRoastingPan());
     const panTurkey = wrapTurkey(1.0);
@@ -164,8 +164,12 @@ export class Game {
     this.panGroup.add(panTurkey);
     this.panGroup.visible = false;
     this.scene.add(this.panGroup);
-    this.escapedTurkey = wrapTurkey(1.15);
+    this.escapedTurkey = wrapTurkey(1.0);
     this.escapedTurkey.visible = false;
+    // The player's own body — on show now that the camera is
+    // third-person. Posed every frame by poseBody().
+    this.bodyTurkey = wrapTurkey(1.0);
+    this.bodyTurkey.visible = false;
     // Yesterday's catch, still caged in the barn — a warning.
     this.captiveTurkey = wrapTurkey(1.0);
     this.captiveTurkey.position.set(this.world.barnCagePos.x, 0, this.world.barnCagePos.z);
@@ -256,11 +260,20 @@ export class Game {
     if (!this.world.colliders.includes(this.world.doorCollider)) {
       this.world.colliders.push(this.world.doorCollider);
     }
+    // Reset the barn door: shut, padlocked, collider back on.
+    const bd = this.world.barnDoor;
+    bd.unlocked = false; bd.open = false; bd.openAmount = 0;
+    for (const m of bd.meshes) m.position.x = m.userData.closedX;
+    if (!this.world.colliders.includes(this.world.barnDoorCollider)) {
+      this.world.colliders.push(this.world.barnDoorCollider);
+    }
+    this.escapeVia = 'front';
     for (const m of Object.values(this.itemMeshes)) m.visible = false;
     this.panGroup.visible = false;
     this.escapedTurkey.visible = false;
     this.titleTurkey.visible = false;
-    this.turkey.viewmodel.visible = true;
+    this.turkey.viewmodel.visible = false;
+    this.bodyTurkey.visible = true;
     document.getElementById('titleScreen').style.display = 'none';
     document.getElementById('endScreen').style.display = 'none';
     this.hud.show();
@@ -280,19 +293,24 @@ export class Game {
     if (this.inventory.cutters) inv.push('✂️ CHAIN CUTTERS');
     this.hud.setInventory(inv);
     const d = this.world.door;
+    const bd = this.world.barnDoor;
     let objective;
-    if (d.open) objective = '🎯 THE DOOR IS OPEN — RUN OUT!';
+    if (bd.open) objective = '🎯 THE BARN DOOR IS OPEN — RUN OUT!';
+    else if (d.open) objective = '🎯 THE DOOR IS OPEN — RUN OUT!';
     else if (d.unlocked) objective = '🎯 Open the front door and run!';
-    else if (d.chainCut && this.inventory.key) objective = '🎯 Unlock the front door padlock';
+    else if (bd.unlocked) objective = '🎯 Barn door unlocked — slide it open and run!';
+    else if (d.chainCut && this.inventory.key) objective = '🎯 Unlock a door: the front padlock, or the barn door';
     else if (d.chainCut) objective = '🎯 Chain cut! Now find the padlock key';
-    else if (this.inventory.key && this.inventory.cutters) objective = '🎯 To the front door — cut the chain, unlock, run!';
-    else if (this.inventory.key) objective = '🎯 Key found! Find the chain cutters';
+    else if (this.inventory.key && this.inventory.cutters) objective = '🎯 Front door: cut, unlock, run! Or just unlock the barn door';
+    else if (this.inventory.key) objective = '🎯 Key found! It opens the barn door — cutters free the front door';
     else if (this.inventory.cutters) objective = '🎯 Cutters found! Find the padlock key';
     else objective = '🎯 Search the house: padlock key + chain cutters';
     this.hud.setObjective(objective);
-    const frac = (this.inventory.key ? 0.22 : 0) + (this.inventory.cutters ? 0.22 : 0)
-      + (d.chainCut ? 0.22 : 0) + (d.unlocked ? 0.17 : 0) + (d.open ? 0.17 : 0);
-    const doorState = d.open ? 'DOOR OPEN!' : d.unlocked ? 'DOOR UNLOCKED'
+    const frac = Math.min(1, (this.inventory.key ? 0.22 : 0) + (this.inventory.cutters ? 0.22 : 0)
+      + (d.chainCut ? 0.22 : 0) + (d.unlocked ? 0.17 : 0) + (d.open ? 0.17 : 0)
+      + (bd.unlocked ? 0.08 : 0) + (bd.open ? 0.09 : 0));
+    const doorState = bd.open ? 'BARN DOOR OPEN!' : bd.unlocked ? 'BARN UNLOCKED'
+      : d.open ? 'DOOR OPEN!' : d.unlocked ? 'DOOR UNLOCKED'
       : d.chainCut ? 'CHAIN CUT · PADLOCKED' : 'DOOR CHAINED + PADLOCKED';
     this.hud.setProgress(frac, ROOM_OF(this.turkey.pos), doorState);
   }
@@ -321,6 +339,7 @@ export class Game {
     this.state = escaped ? 'escaped' : 'caught';
     this.turkey.dead = !escaped;
     this.turkey.viewmodel.visible = false;
+    if (this.bodyTurkey) this.bodyTurkey.visible = false;
     document.exitPointerLock?.();
     const d = this.world.door;
     if (escaped) {
@@ -347,7 +366,9 @@ export class Game {
     document.getElementById('endTitle').textContent = escaped ? '🦃 ESCAPED!' : '🍗 CAUGHT!';
     document.getElementById('endTitle').style.color = escaped ? '#9fe870' : '#ff7a5c';
     document.getElementById('endStory').textContent = escaped
-      ? 'Out the front door and into the dusk — no turkey on that table tonight.'
+      ? (this.escapeVia === 'barn'
+        ? 'Out the barn door and into the dusk — no turkey on that table tonight.'
+        : 'Out the front door and into the dusk — no turkey on that table tonight.')
       : 'Three feathers gone. The farmer finally has his Thanksgiving turkey…';
     document.getElementById('endStats').innerHTML =
       `SCORE <b>${this.score}</b> · TIME <b>${this.hud.timer.textContent}</b> · ` +
@@ -364,6 +385,8 @@ export class Game {
     document.getElementById('endScreen').style.display = 'none';
     const T = this.turkey, F = this.farmer, d = this.world.door;
     this.assignItems(7);
+    this.shotCrouch = false;
+    this.bodyTurkey.visible = false;
     if (name === 'title') {
       document.getElementById('titleScreen').style.display = 'flex';
       T.viewmodel.visible = false;
@@ -376,18 +399,22 @@ export class Game {
       this.camera.lookAt(9.2, 0.95, -3.6);
       this.hud.hide();
     } else if (name === 'cover') {
-      // First person on the porch, glancing back: the door you just
-      // slipped out of is wide open — and he is right there in it.
+      // Third person on the porch: you in the foreground, bolting
+      // out of the open front door — and him filling the doorway
+      // right behind you, knife and fork in hand.
       d.chainCut = true; d.unlocked = true; d.open = true; d.openAmount = 1;
       d.chain.visible = false; d.lock.visible = false;
       d.pivot.rotation.y = 1.85;
       unblockDoor(this.world);
-      T.pos.set(9.7, 0, -8.3);
-      this.input.yaw = 0; this.input.lookBackBlend = 1; // running out (-z), glancing back
-      F.pos.set(9.7, 0, -6.4);
+      T.pos.set(9.7, 0, -8.75);
+      this.input.yaw = 0; this.input.lookBackBlend = 0; // facing -z, away from the house
+      F.pos.set(9.7, 0, -6.35);
       F.group.rotation.y = Math.PI; // straight at the camera, through the door
       F.state = 'chase';
       this.titleTurkey.visible = false;
+      this.bodyTurkey.visible = true;
+      this.camera.position.set(8.55, 1.5, -12.3);
+      this.camera.lookAt(9.75, 0.85, -7.4);
       this.inventory = { key: true, cutters: true };
       this.hud.show();
       this.hud.setFeathers(3, 3); this.hud.setScore(1250);
@@ -397,17 +424,21 @@ export class Game {
       this.refreshMissionHud();
       this.hud.banner('HE FOUND YOU!', '#ff5c47', 999);
     } else if (name === 'kitchen') {
-      // Mid-search at the kitchen's east end, looking west down the
-      // counter: the lit oven at the far end — and the farmer crossing
-      // the room toward you.
+      // Over the shoulder at the kitchen's east end, crouched by the
+      // counter mid-search: the lit oven at the far end — and the
+      // farmer crossing the room toward you.
       T.pos.set(6.0, 0, 5.9);
       this.input.yaw = Math.PI / 2; this.input.lookBackBlend = 0; // facing -x, down the room
+      this.shotCrouch = true;
       const c = this.world.containers.find((k) => k.id === 'kitchenCounter');
       c.opened = true;
       F.pos.set(2.6, 0, 3.4);
       F.group.rotation.y = 0.94; // crossing the kitchen, turning toward you
       F.state = 'investigate';
       this.titleTurkey.visible = false;
+      this.bodyTurkey.visible = true;
+      this.camera.position.set(6.45, 1.05, 6.6);
+      this.camera.lookAt(2.6, 0.45, 4.0);
       this.hud.show();
       this.hud.setFeathers(2, 3); this.hud.setScore(860);
       this.hud.setTimer(121);
@@ -445,13 +476,33 @@ export class Game {
   }
 
   updateShotCamera() {
-    if (this.shotName === 'cover' || this.shotName === 'kitchen') {
-      const T = this.turkey;
-      this.camera.position.set(T.pos.x, T.eyeNow + 0.35, T.pos.z);
-      this.camera.rotation.set(0, 0, 0);
-      this.camera.rotateY(this.input.cameraYaw());
-      this.camera.rotateX(this.shotName === 'kitchen' ? -0.05 : -0.02);
-    }
+    // Shot cameras are set once in stageShot (static TPP framings).
+  }
+
+  // Position the player's visible body for the third-person camera:
+  // at the turkey's feet, facing where it faces, squashed down when
+  // crouched (which is also what lets it read as "under the bed").
+  // A running turkey pumps its whole body — a nodding surge with
+  // every stride, a side-to-side waddle, a tail-up lean at full
+  // sprint. Idle, it just breathes.
+  poseBody(time = 0) {
+    const T = this.turkey;
+    if (!this.bodyTurkey) return;
+    const B = this.bodyTurkey;
+    const moving = T.movingNow && T.grounded;
+    const bp = T.bobPhase || 0;
+    const sprint = T.sprintingNow && moving;
+    const nod = moving ? Math.sin(bp) * (sprint ? 0.13 : 0.07) : 0;
+    const surge = moving ? Math.sin(bp) * (sprint ? 0.055 : 0.03) : 0;
+    const fx = -Math.sin(this.input.yaw), fz = -Math.cos(this.input.yaw);
+    const bobY = moving ? Math.abs(Math.sin(bp)) * 0.04 : Math.sin(time * 2.1) * 0.008;
+    B.position.set(T.pos.x + fx * surge, T.pos.y + bobY, T.pos.z + fz * surge);
+    B.rotation.y = this.input.yaw + Math.PI;
+    B.rotation.x = (sprint ? 0.16 : 0) + nod + (!T.grounded ? -0.08 : 0);
+    B.rotation.z = moving ? Math.sin(bp * 0.5) * (sprint ? 0.03 : 0.055) : 0;
+    const squash = (T.crouchingNow || this.shotCrouch) ? 0.58 : 1;
+    const cur = B.scale.y;
+    B.scale.set(1, cur + (squash - cur) * 0.35, 1);
   }
 
   // ---------- interactions ----------
@@ -468,6 +519,13 @@ export class Game {
     const doorDist = Math.hypot(d.x - T.pos.x, d.z - T.pos.z);
     if (Math.abs(T.pos.y) < 1.3 && doorDist < 2.3 && (!best || doorDist < best.dist)) {
       best = { kind: 'door', dist: doorDist };
+    }
+    const bd = this.world.barnDoor;
+    if (!bd.open) {
+      const bdDist = Math.hypot(bd.x - T.pos.x, bd.z - T.pos.z);
+      if (Math.abs(T.pos.y) < 1.3 && bdDist < 2.4 && (!best || bdDist < best.dist)) {
+        best = { kind: 'barnDoor', dist: bdDist };
+      }
     }
     return best;
   }
@@ -489,6 +547,34 @@ export class Game {
       this.sound.peck();
     } else if (target.kind === 'door') {
       this.useDoor();
+    } else if (target.kind === 'barnDoor') {
+      this.useBarnDoor();
+    }
+  }
+
+  // The barn door: the padlock key alone opens it — no chain — so
+  // it is the way out for a turkey that never found the cutters.
+  useBarnDoor() {
+    const bd = this.world.barnDoor;
+    const T = this.turkey;
+    if (!bd.unlocked) {
+      if (this.inventory.key) {
+        bd.unlocked = true;
+        this.sound.cornPop();
+        this.hud.banner('BARN DOOR UNLOCKED!', '#ffd34d', 1.8);
+        this.farmer.hearNoise(bd.x, bd.z + 1, MISSION.doorNoiseRadius, this.world);
+        this.refreshMissionHud();
+      } else {
+        this.hud.toast('Padlocked. You need the KEY.');
+        this.sound.peck();
+        this.farmer.hearNoise(T.pos.x, T.pos.z, MISSION.doorNoiseRadius, this.world);
+      }
+    } else if (!bd.open) {
+      bd.open = true;
+      unblockBarnDoor(this.world);
+      this.sound.knifeSwish();
+      this.hud.banner('THE BARN DOOR IS OPEN — RUN!', '#9fe870', 2.2);
+      this.refreshMissionHud();
     }
   }
 
@@ -589,16 +675,22 @@ export class Game {
       d.openAmount = Math.min(1, d.openAmount + dt * 1.4);
       d.pivot.rotation.y = d.openAmount * 1.85;
     }
+    const bd = this.world.barnDoor;
+    if (bd.open && bd.openAmount < 1) {
+      bd.openAmount = Math.min(1, bd.openAmount + dt / 1.3);
+      for (const m of bd.meshes) m.position.x = m.userData.closedX + bd.openAmount * 5.2;
+    }
 
     if (this.state === 'title') {
-      const r = 2.9;
-      this.camera.position.set(9.5 + Math.sin(time * 0.1) * r, 1.7, -3.9 + Math.cos(time * 0.1) * r * 0.62);
-      this.camera.lookAt(9.3, 0.95, -3.8);
+      const r = 3.6;
+      this.camera.position.set(9.5 + Math.sin(time * 0.1) * r, 1.85, -3.9 + Math.cos(time * 0.1) * r * 0.62);
+      this.camera.lookAt(9.3, 1.0, -3.8);
       this.titleTurkey.rotation.y = 0.5 + Math.sin(time * 0.4) * 0.25;
     } else if (this.state === 'playing') {
       this.updatePlaying(dt, time);
     } else if (this.state === 'shot') {
       this.updateShotCamera();
+      this.poseBody(time);
     }
     if (this.captiveTurkey) {
       // The prisoner shifts and looks around, hoping.
@@ -614,6 +706,7 @@ export class Game {
     this.time += dt;
     this.input.update(dt);
     T.update(dt, this.input, this.world, this.sound);
+    this.poseBody(time);
 
     // Movement noise: he hears sprinting through walls, walking up close.
     if (T.noiseRadius > 0) F.hearNoise(T.pos.x, T.pos.z, T.noiseRadius, this.world, T.pos.y);
@@ -687,6 +780,15 @@ export class Game {
     // Out the front door and off the porch.
     const d = this.world.door;
     if (d.open && T.pos.z < HOUSE.escape.z && Math.abs(T.pos.x - HOUSE.escape.x) < 2.4) {
+      this.escapeVia = 'front';
+      this.endRun(true);
+      return;
+    }
+
+    // Out the barn door and into the yard.
+    const bd = this.world.barnDoor;
+    if (bd.open && T.pos.z < -8.4 && T.pos.x > -12.5 && T.pos.x < -4.5) {
+      this.escapeVia = 'barn';
       this.endRun(true);
       return;
     }
@@ -698,10 +800,12 @@ export class Game {
     const closeness = Math.max(0, Math.min(1, 1 - dist / 22));
     this.hud.setFarmer(closeness, F.state);
     this.hud.setProgress(
-      (this.inventory.key ? 0.22 : 0) + (this.inventory.cutters ? 0.22 : 0)
-        + (d.chainCut ? 0.22 : 0) + (d.unlocked ? 0.17 : 0) + (d.open ? 0.17 : 0),
+      Math.min(1, (this.inventory.key ? 0.22 : 0) + (this.inventory.cutters ? 0.22 : 0)
+        + (d.chainCut ? 0.22 : 0) + (d.unlocked ? 0.17 : 0) + (d.open ? 0.17 : 0)
+        + (bd.unlocked ? 0.08 : 0) + (bd.open ? 0.09 : 0)),
       ROOM_OF(T.pos),
-      d.open ? 'DOOR OPEN!' : d.unlocked ? 'DOOR UNLOCKED' : d.chainCut ? 'CHAIN CUT · PADLOCKED' : 'DOOR CHAINED + PADLOCKED',
+      bd.open ? 'BARN DOOR OPEN!' : bd.unlocked ? 'BARN UNLOCKED'
+        : d.open ? 'DOOR OPEN!' : d.unlocked ? 'DOOR UNLOCKED' : d.chainCut ? 'CHAIN CUT · PADLOCKED' : 'DOOR CHAINED + PADLOCKED',
     );
     if (T.hidden) this.hud.setObjective('🤫 Hidden… stay crouched, stay quiet');
     else this.refreshMissionHudLight();
@@ -716,8 +820,11 @@ export class Game {
   // Objective line without rebuilding the inventory chips every frame.
   refreshMissionHudLight() {
     const d = this.world.door;
+    const bd = this.world.barnDoor;
     let objective;
-    if (d.open) objective = '🎯 THE DOOR IS OPEN — RUN OUT!';
+    if (bd.open) objective = '🎯 THE BARN DOOR IS OPEN — RUN OUT!';
+    else if (bd.unlocked && !d.open) objective = '🎯 Barn door unlocked — slide it open and run!';
+    else if (d.open) objective = '🎯 THE DOOR IS OPEN — RUN OUT!';
     else if (d.unlocked) objective = '🎯 Open the front door and run!';
     else if (d.chainCut && this.inventory.key) objective = '🎯 Unlock the front door padlock';
     else if (d.chainCut) objective = '🎯 Chain cut! Now find the padlock key';
